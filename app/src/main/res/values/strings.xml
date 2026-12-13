@@ -38,4 +38,22 @@
     <string name="cd_toggle_flash">Toggle flash</string>
     <string name="cd_capture_photo">Capture math photo</string>
     <string name="cd_cropped_preview">Cropped math question preview</string>
+    <string name="auth_title">Sign in to sync your math scans</string>
+    <string name="auth_subtitle">Scan handwritten or printed equations and keep your step-by-step solutions backed up securely.</string>
+    <string name="auth_feature_scan_title">Instant Crop &amp; Scan</string>
+    <string name="auth_feature_scan_body">Frame any equation from camera or gallery with adjustable corners.</string>
+    <string name="auth_feature_steps_title">Step-by-Step AI Clarity</string>
+    <string name="auth_feature_steps_body">Clear reasoning, clean math notation, and verified answers.</string>
+    <string name="auth_feature_sync_title">Cloud Scan History</string>
+    <string name="auth_feature_sync_body">Your solved problems stay synced across sessions under your Google account.</string>
+    <string name="action_sign_in_google">Sign in with Google</string>
+    <string name="auth_checking_session">Checking session…</string>
+    <string name="auth_signing_in">Signing in…</string>
+    <string name="auth_footer_note">Only your solved equations and steps are saved to your private cloud history.</string>
+    <string name="action_sign_out">Sign Out</string>
+    <string name="cd_account_menu">Account options</string>
+    <string name="signed_in_as">Signed in</string>
+    <string name="history_loading_title">Syncing history…</string>
+    <string name="history_error_title">Could not load cloud history</string>
+    <string name="cloud_sync_failed_snackbar">Solved! Could not sync to cloud history.</string>
 </resources>

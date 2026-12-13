@@ -98,26 +98,45 @@ object ImageUtils {
         return Bitmap.createBitmap(bitmap, x, y, w, h)
     }
 
-    suspend fun saveThumbnail(context: Context, bitmap: Bitmap): String? = withContext(Dispatchers.IO) {
-        runCatching {
-            val dir = File(context.filesDir, "scan_thumbs").apply { mkdirs() }
-            val maxThumb = 420
-            val scale = (maxThumb.toFloat() / max(bitmap.width, bitmap.height).toFloat()).coerceAtMost(1f)
-            val thumb = if (scale < 1f) {
-                Bitmap.createScaledBitmap(
-                    bitmap,
-                    (bitmap.width * scale).roundToInt().coerceAtLeast(1),
-                    (bitmap.height * scale).roundToInt().coerceAtLeast(1),
-                    true
-                )
-            } else {
-                bitmap
-            }
-            val file = File(dir, "thumb_${System.currentTimeMillis()}.jpg")
-            FileOutputStream(file).use { out ->
-                thumb.compress(Bitmap.CompressFormat.JPEG, 82, out)
-            }
-            file.absolutePath
-        }.getOrNull()
+    suspend fun saveThumbnail(context: Context, bitmap: Bitmap): String? =
+        saveThumbnailToDir(File(context.filesDir, "scan_thumbs"), "thumb_${System.currentTimeMillis()}.jpg", bitmap)
+
+    suspend fun saveThumbnailForScan(filesDir: File, scanId: String, bitmap: Bitmap): String? =
+        saveThumbnailToDir(File(filesDir, "scan_thumbs"), "scan_${scanId}.jpg", bitmap)
+
+    fun resolveThumbnailPath(filesDir: File, scanId: String): String? {
+        if (scanId.isBlank()) return null
+        val file = File(File(filesDir, "scan_thumbs"), "scan_${scanId}.jpg")
+        return if (file.exists()) file.absolutePath else null
     }
+
+    fun deleteThumbnailQuietly(path: String?) {
+        if (!path.isNullOrBlank()) {
+            runCatching { File(path).delete() }
+        }
+    }
+
+    private suspend fun saveThumbnailToDir(dir: File, fileName: String, bitmap: Bitmap): String? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                dir.mkdirs()
+                val maxThumb = 420
+                val scale = (maxThumb.toFloat() / max(bitmap.width, bitmap.height).toFloat()).coerceAtMost(1f)
+                val thumb = if (scale < 1f) {
+                    Bitmap.createScaledBitmap(
+                        bitmap,
+                        (bitmap.width * scale).roundToInt().coerceAtLeast(1),
+                        (bitmap.height * scale).roundToInt().coerceAtLeast(1),
+                        true
+                    )
+                } else {
+                    bitmap
+                }
+                val file = File(dir, fileName)
+                FileOutputStream(file).use { out ->
+                    thumb.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                }
+                file.absolutePath
+            }.getOrNull()
+        }
 }

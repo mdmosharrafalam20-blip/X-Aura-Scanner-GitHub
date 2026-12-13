@@ -20,7 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -117,10 +117,10 @@ fun ResultScreen(
                     )
                 }
 
-                items(
+                itemsIndexed(
                     items = solution.steps,
-                    key = { it.stepNumber }
-                ) { step ->
+                    key = { index, step -> "${index}_${step.stepNumber}" }
+                ) { _, step ->
                     SolutionStepCard(step = step)
                 }
 

@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForwardIos
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Functions
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PhotoLibrary
@@ -35,6 +36,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -59,10 +61,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.MathSolution
+import com.example.ui.HistoryUiState
 import com.example.ui.theme.AuraCyan
 import com.example.ui.theme.AuraCyanContainer
 import com.example.ui.theme.AuraEmerald
 import com.example.ui.theme.AuraEmeraldContainer
+import com.example.ui.theme.AuraRose
+import com.example.ui.theme.AuraRoseContainer
 import com.example.ui.theme.AuraViolet
 import com.example.ui.theme.MathExpressionMediumStyle
 import com.example.ui.theme.ObsidianBg
@@ -78,7 +83,7 @@ import java.util.Locale
 
 @Composable
 fun HomeScreen(
-    recentHistory: List<MathSolution>,
+    historyState: HistoryUiState,
     onScanQuestionClick: () -> Unit,
     onUploadPhotoClick: () -> Unit,
     onHistoryItemClick: (MathSolution) -> Unit,
@@ -86,6 +91,8 @@ fun HomeScreen(
     onClearHistory: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val recentHistory = (historyState as? HistoryUiState.Success)?.items.orEmpty()
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -145,20 +152,34 @@ fun HomeScreen(
                     }
                 }
 
-                if (recentHistory.isEmpty()) {
-                    item {
-                        EmptyHistoryCard()
+                when (historyState) {
+                    is HistoryUiState.Loading -> {
+                        item {
+                            LoadingHistoryCard()
+                        }
                     }
-                } else {
-                    items(
-                        items = recentHistory,
-                        key = { it.id }
-                    ) { item ->
-                        HistoryQuestionCard(
-                            solution = item,
-                            onClick = { onHistoryItemClick(item) },
-                            onDelete = { onDeleteHistoryItem(item) }
-                        )
+                    is HistoryUiState.Error -> {
+                        item {
+                            ErrorHistoryCard(message = historyState.message)
+                        }
+                    }
+                    is HistoryUiState.Success -> {
+                        if (historyState.items.isEmpty()) {
+                            item {
+                                EmptyHistoryCard()
+                            }
+                        } else {
+                            items(
+                                items = historyState.items,
+                                key = { it.documentId.ifBlank { it.id.toString() } }
+                            ) { item ->
+                                HistoryQuestionCard(
+                                    solution = item,
+                                    onClick = { onHistoryItemClick(item) },
+                                    onDelete = { onDeleteHistoryItem(item) }
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -258,6 +279,86 @@ private fun HeroScannerBanner() {
 }
 
 @Composable
+private fun LoadingHistoryCard() {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("history_loading_card"),
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, ObsidianBorder),
+        colors = CardDefaults.cardColors(containerColor = ObsidianSurface)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 22.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(22.dp),
+                color = AuraCyan,
+                strokeWidth = 2.5.dp
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Text(
+                text = stringResource(R.string.history_loading_title),
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextSecondary
+            )
+        }
+    }
+}
+
+@Composable
+private fun ErrorHistoryCard(message: String) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("history_error_card"),
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, AuraRose.copy(alpha = 0.45f)),
+        colors = CardDefaults.cardColors(containerColor = ObsidianSurfaceElevated)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(AuraRoseContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ErrorOutline,
+                    contentDescription = null,
+                    tint = AuraRose,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.history_error_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun EmptyHistoryCard() {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -318,10 +419,12 @@ private fun HistoryQuestionCard(
         }
     }
 
+    val itemTag = solution.documentId.ifBlank { solution.id.toString() }
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("history_item_${solution.id}")
+            .testTag("history_item_$itemTag")
             .clip(RoundedCornerShape(18.dp))
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(18.dp),
@@ -394,7 +497,7 @@ private fun HistoryQuestionCard(
                 onClick = onDelete,
                 modifier = Modifier
                     .size(48.dp)
-                    .testTag("delete_history_${solution.id}")
+                    .testTag("delete_history_$itemTag")
             ) {
                 Icon(
                     imageVector = Icons.Rounded.DeleteOutline,

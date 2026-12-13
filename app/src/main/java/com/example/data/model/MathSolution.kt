@@ -9,6 +9,7 @@ data class SolutionStep(
 
 data class MathSolution(
     val id: Long = 0L,
+    val documentId: String = "",
     val extractedQuestion: String,
     val topic: String,
     val steps: List<SolutionStep>,

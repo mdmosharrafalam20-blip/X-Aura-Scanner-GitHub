@@ -1,0 +1,96 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string &&
+             id.size() >= 1 &&
+             id.size() <= 128 &&
+             id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidMathScan(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.extractedQuestion is string &&
+             data.extractedQuestion.size() >= 1 &&
+             data.extractedQuestion.size() <= 2000 &&
+             data.topic is string &&
+             data.topic.size() >= 1 &&
+             data.topic.size() <= 120 &&
+             data.finalAnswer is string &&
+             data.finalAnswer.size() >= 1 &&
+             data.finalAnswer.size() <= 1000 &&
+             data.steps is list &&
+             data.steps.size() <= 40 &&
+             (data.steps.size() == 0 || data.steps[0] is map) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/scans/{scanId} {
+      allow get: if isOwner(userId) && isValidId(scanId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(scanId) &&
+                       incoming().keys().hasAll([
+                         'userId',
+                         'extractedQuestion',
+                         'topic',
+                         'steps',
+                         'finalAnswer',
+                         'createdAt',
+                         'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId',
+                         'extractedQuestion',
+                         'topic',
+                         'steps',
+                         'finalAnswer',
+                         'createdAt',
+                         'updatedAt'
+                       ]) &&
+                       isValidMathScan(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(scanId) &&
+                       isValidMathScan(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'extractedQuestion',
+                         'topic',
+                         'steps',
+                         'finalAnswer',
+                         'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(scanId);
+    }
+  }
+}

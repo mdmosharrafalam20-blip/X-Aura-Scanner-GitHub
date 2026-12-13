@@ -17,18 +17,31 @@ import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.auth.signOut
+import com.example.data.remote.FirestoreScanHistoryRepository
+import com.example.data.solver.FirebaseMathSolverRepository
 import com.example.ui.ScannerScreen
 import com.example.ui.ScannerViewModel
 import com.example.ui.components.TopHeaderBar
+import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CameraScanScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.ImagePreviewScreen
@@ -40,37 +53,104 @@ import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.ObsidianSurfaceElevated
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.XAuraTheme
+import com.example.util.configureAppCheck
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
         setContent {
             XAuraTheme {
-                XAuraScannerApp()
+                XAuraAppRoot()
             }
         }
     }
 }
 
 @Composable
+fun XAuraAppRoot() {
+    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+
+    DisposableEffect(Unit) {
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+            currentUser = auth.currentUser
+        }
+        Firebase.auth.addAuthStateListener(listener)
+        onDispose {
+            Firebase.auth.removeAuthStateListener(listener)
+        }
+    }
+
+    val user = currentUser
+    if (user == null) {
+        AuthScreen(
+            onAuthSuccess = {
+                currentUser = Firebase.auth.currentUser
+            }
+        )
+    } else {
+        key(user.uid) {
+            XAuraScannerApp(
+                currentUserId = user.uid,
+                userEmail = user.email
+            )
+        }
+    }
+}
+
+@Composable
 fun XAuraScannerApp(
-    viewModel: ScannerViewModel = viewModel()
+    currentUserId: String,
+    userEmail: String?
 ) {
+    val viewModel: ScannerViewModel = viewModel(
+        key = currentUserId,
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) {
+                    "APPLICATION_KEY missing from CreationExtras"
+                }
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                ScannerViewModel(
+                    historyRepository = FirestoreScanHistoryRepository(
+                        db = db,
+                        filesDir = app.filesDir
+                    ),
+                    solverRepository = FirebaseMathSolverRepository(),
+                    currentUserId = currentUserId,
+                    filesDir = app.filesDir
+                )
+            }
+        }
+    )
+
     val screen by viewModel.screen.collectAsStateWithLifecycle()
-    val recentHistory by viewModel.recentHistory.collectAsStateWithLifecycle()
+    val historyState by viewModel.historyState.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
     val clipboardManager = LocalClipboardManager.current
     val context = LocalContext.current
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    LaunchedEffect(viewModel) {
+        viewModel.snackbarMessages.collect { message ->
+            snackbarHostState.showSnackbar(message)
+        }
+    }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            viewModel.onPhotoPicked(uri)
+            viewModel.onPhotoPicked(context.applicationContext, uri)
         }
     }
 
@@ -90,12 +170,19 @@ fun XAuraScannerApp(
             if (showTopHeader) {
                 TopHeaderBar(
                     isOnHome = screen is ScannerScreen.Home,
+                    userEmail = userEmail,
                     onNewScanClick = {
                         if (screen is ScannerScreen.Home) {
                             viewModel.openCamera()
                         } else {
                             viewModel.startNewScan()
                         }
+                    },
+                    onSignOutClick = {
+                        signOut(
+                            credentialManager = credentialManager,
+                            scope = coroutineScope
+                        )
                     }
                 )
             }
@@ -123,7 +210,7 @@ fun XAuraScannerApp(
                 when (currentScreen) {
                     is ScannerScreen.Home -> {
                         HomeScreen(
-                            recentHistory = recentHistory,
+                            historyState = historyState,
                             onScanQuestionClick = { viewModel.openCamera() },
                             onUploadPhotoClick = launchGallery,
                             onHistoryItemClick = { viewModel.openHistoryItem(it) },

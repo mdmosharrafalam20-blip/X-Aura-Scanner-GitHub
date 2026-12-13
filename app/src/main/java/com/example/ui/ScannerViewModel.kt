@@ -1,27 +1,36 @@
 package com.example.ui
 
-import android.app.Application
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
-import androidx.lifecycle.AndroidViewModel
+import android.util.Log
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.data.local.AppDatabase
-import com.example.data.local.ScanHistoryRepository
 import com.example.data.model.MathSolution
 import com.example.data.model.MathSolveResult
+import com.example.data.remote.FirestoreScanHistoryRepository
 import com.example.data.solver.MathSolverRepository
-import com.example.data.solver.PlaceholderMathSolverRepository
 import com.example.util.ImageUtils
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+
+private const val TAG = "ScannerVM"
 
 data class NormalizedCropRect(
     val left: Float = 0.08f,
@@ -29,6 +38,12 @@ data class NormalizedCropRect(
     val right: Float = 0.92f,
     val bottom: Float = 0.76f
 )
+
+sealed interface HistoryUiState {
+    data object Loading : HistoryUiState
+    data class Success(val items: List<MathSolution>) : HistoryUiState
+    data class Error(val message: String) : HistoryUiState
+}
 
 sealed interface ScannerScreen {
     data object Home : ScannerScreen
@@ -53,21 +68,35 @@ sealed interface ScannerScreen {
     ) : ScannerScreen
 }
 
-class ScannerViewModel(application: Application) : AndroidViewModel(application) {
-
-    private val historyRepository = ScanHistoryRepository(
-        AppDatabase.getInstance(application).scanHistoryDao()
-    )
-    private val solverRepository: MathSolverRepository = PlaceholderMathSolverRepository()
+class ScannerViewModel(
+    private val historyRepository: FirestoreScanHistoryRepository,
+    private val solverRepository: MathSolverRepository,
+    private val currentUserId: String,
+    private val filesDir: File
+) : ViewModel() {
 
     private val _screen = MutableStateFlow<ScannerScreen>(ScannerScreen.Home)
     val screen: StateFlow<ScannerScreen> = _screen.asStateFlow()
 
-    val recentHistory: StateFlow<List<MathSolution>> = historyRepository.recentScans.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = emptyList()
-    )
+    private val _snackbarMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val snackbarMessages: SharedFlow<String> = _snackbarMessages.asSharedFlow()
+
+    val historyState: StateFlow<HistoryUiState> = historyRepository.observeScans(currentUserId)
+        .map<List<MathSolution>, HistoryUiState> { HistoryUiState.Success(it) }
+        .catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            val rootError = firestoreError ?: error
+            Log.w(TAG, "Error observing scan history", rootError)
+            emit(HistoryUiState.Error(rootError.localizedMessage ?: "Failed to load scan history."))
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = HistoryUiState.Loading
+        )
 
     private var activeSolveJob: Job? = null
 
@@ -76,9 +105,9 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         _screen.value = ScannerScreen.Camera
     }
 
-    fun onPhotoPicked(uri: Uri) {
+    fun onPhotoPicked(appContext: Context, uri: Uri) {
         viewModelScope.launch {
-            val bitmap = ImageUtils.loadBitmapFromUri(getApplication(), uri)
+            val bitmap = ImageUtils.loadBitmapFromUri(appContext, uri)
             if (bitmap != null) {
                 _screen.value = ScannerScreen.Preview(sourceBitmap = bitmap)
             } else {
@@ -163,11 +192,24 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         activeSolveJob = viewModelScope.launch {
             when (val result = solverRepository.solveMathImage(croppedBitmap)) {
                 is MathSolveResult.Success -> {
-                    val thumbPath = ImageUtils.saveThumbnail(getApplication(), croppedBitmap)
-                    val toSave = result.solution.copy(thumbnailPath = thumbPath)
-                    val insertedId = historyRepository.saveSolution(toSave)
+                    val saveResult = historyRepository.saveSolution(currentUserId, result.solution)
+                    val docId = saveResult.getOrNull().orEmpty()
+                    val thumbPath = if (docId.isNotBlank()) {
+                        ImageUtils.saveThumbnailForScan(filesDir, docId, croppedBitmap)
+                    } else {
+                        null
+                    }
+                    if (saveResult.isFailure) {
+                        _snackbarMessages.tryEmit(
+                            "Solved! Could not sync to cloud history."
+                        )
+                    }
                     _screen.value = ScannerScreen.Result(
-                        solution = toSave.copy(id = insertedId),
+                        solution = result.solution.copy(
+                            id = docId.hashCode().toLong(),
+                            documentId = docId,
+                            thumbnailPath = thumbPath
+                        ),
                         previewBitmap = croppedBitmap
                     )
                 }
@@ -199,16 +241,27 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun deleteHistoryItem(solution: MathSolution) {
+        if (solution.documentId.isBlank()) return
         viewModelScope.launch {
-            historyRepository.deleteScan(solution.id, solution.thumbnailPath)
+            val result = historyRepository.deleteScan(
+                userId = currentUserId,
+                documentId = solution.documentId,
+                thumbnailPath = solution.thumbnailPath
+            )
+            if (result.isFailure) {
+                _snackbarMessages.tryEmit("Failed to delete scan from cloud history.")
+            }
         }
     }
 
     fun clearAllHistory() {
-        val items = recentHistory.value
+        val items = (historyState.value as? HistoryUiState.Success)?.items.orEmpty()
         if (items.isEmpty()) return
         viewModelScope.launch {
-            historyRepository.clearAll(items)
+            val result = historyRepository.clearAll(currentUserId, items)
+            if (result.isFailure) {
+                _snackbarMessages.tryEmit("Failed to clear cloud history.")
+            }
         }
     }
 

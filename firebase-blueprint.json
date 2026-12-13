@@ -1,0 +1,80 @@
+{
+  "entities": {
+    "ScanStep": {
+      "title": "ScanStep",
+      "description": "A single numbered reasoning step in a solved math problem.",
+      "type": "object",
+      "properties": {
+        "stepNumber": {
+          "type": "integer",
+          "description": "1-based sequential step number."
+        },
+        "title": {
+          "type": "string",
+          "description": "Short action heading for the step."
+        },
+        "explanation": {
+          "type": "string",
+          "description": "Plain-language explanation of the mathematical step."
+        },
+        "expression": {
+          "type": "string",
+          "description": "Resulting mathematical expression."
+        }
+      },
+      "required": ["stepNumber", "title", "explanation", "expression"]
+    },
+    "MathScan": {
+      "title": "MathScan",
+      "description": "A scanned and solved math question owned by an authenticated user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner UID matching Firebase Auth uid."
+        },
+        "extractedQuestion": {
+          "type": "string",
+          "description": "Transcribed math equation or problem statement."
+        },
+        "topic": {
+          "type": "string",
+          "description": "Math category label."
+        },
+        "steps": {
+          "type": "array",
+          "description": "Ordered list of ScanStep maps."
+        },
+        "finalAnswer": {
+          "type": "string",
+          "description": "Final computed answer."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation and updates."
+        }
+      },
+      "required": [
+        "userId",
+        "extractedQuestion",
+        "topic",
+        "steps",
+        "finalAnswer",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/scans/{scanId}": {
+      "schema": { "$ref": "#/entities/MathScan" },
+      "description": "Per-user math scan history and step-by-step solutions."
+    }
+  }
+}
