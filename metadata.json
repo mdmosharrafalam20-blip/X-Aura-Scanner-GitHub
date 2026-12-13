@@ -1,0 +1,8 @@
+{
+  "name": "Remix X AURA Scanner",
+  "description": "Mobile-first AI math scanner with instant photo capture, cropping, step-by-step solutions, and scan history.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
